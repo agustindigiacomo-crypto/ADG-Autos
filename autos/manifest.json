@@ -207,6 +207,15 @@
    "tipo": "0km",
    "titulo": "BAIC BJ30 Hybrid 1.5 4x2 0km"
   },
+  "41": {
+   "hash": "7a865393eee7",
+   "lastmod": "2026-12-16",
+   "og_src": "https://lh3.googleusercontent.com/d/1UdH7YjY8A0vq842-hVQjN-bBbxa45Jnc=w1600",
+   "precio": 63000000,
+   "slug": "ford-ranger-2025-41",
+   "tipo": "usado",
+   "titulo": "Ford Ranger Limited 2.0 4x4 2025"
+  },
   "6": {
    "hash": "75ac205f66df",
    "lastmod": "2026-11-19",
@@ -226,8 +235,8 @@
    "titulo": "Jeep Compass BlackHawk 2.0 4x4 0km"
   }
  },
- "firma_stock": "aa5cac55d5a2",
- "firma_stock_fecha": "2026-12-01",
+ "firma_stock": "af22fd87fe86",
+ "firma_stock_fecha": "2026-12-16",
  "redirecciones": {},
  "vendidos": {},
  "version": 1
