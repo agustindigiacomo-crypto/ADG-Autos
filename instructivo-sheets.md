@@ -44,6 +44,7 @@ Cada fila = un auto. Completá así:
 | **transmision** | Manual, Automática, CVT, Tiptronic | `Automática` |
 | **color** | Color | `Gris` |
 | **precio_usd** | Precio en USD (número). Poné `0` si querés que muestre "Consultar" | `22500` |
+| **precio_arg** | Precio en pesos. Si el auto está en dólares, escribí `USD` adelante en esta misma columna | `18600000` o `USD 18500` |
 | **tipo** | `0km` o `usado` | `usado` |
 | **destacado** | `SI` para que aparezca en destacados, `NO` para que no | `SI` |
 | **descripcion** | Texto libre sobre el auto (1-3 renglones) | `Cruze RS impecable, único dueño...` |

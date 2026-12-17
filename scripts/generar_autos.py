@@ -130,6 +130,7 @@ def config_sitio():
         "pixel": js_str("metaPixelId"),
         "ga": ga.group(1) if ga else "",
         "css_ver": css_ver,
+        "vivo_ver": hashlib.sha1(leer(f"{CARPETA}/vivo.js").encode()).hexdigest()[:8],
     }
 
 
@@ -212,8 +213,8 @@ def parsear_stock(texto):
 
         precio, moneda = 0, "ARS"
         for a in alias_ars:
-            if o.get(a):
-                precio, moneda = numero(o[a]), "ARS"
+            if o.get(a):  # "USD 18500" en la columna de pesos se toma como dólares
+                precio, moneda = numero(o[a]), "USD" if re.search(r"usd|u\$s|us\$|u\$d|d[oó]l", o[a], re.I) else "ARS"
                 break
         if not precio:
             for a in alias_usd:
@@ -500,6 +501,11 @@ def script_pagina(cfg, auto_id=None, extra_eventos=""):
 </script>"""
 
 
+def script_vivo(cfg):
+    """Corrige precio y disponibilidad con la planilla al abrir la página (autos/vivo.js)."""
+    return f'<script src="/{CARPETA}/vivo.js?v={cfg["vivo_ver"]}" data-planilla="{esc(cfg["sheet_url"])}"></script>'
+
+
 def card_html(a, slug):
     precio = precio_texto(a)
     if a["tipo"] == "0km":
@@ -510,7 +516,7 @@ def card_html(a, slug):
         precio_html = "Consultar<small>Peritada</small>"
     foto = url_foto(a["fotos"][0], 800) if a["fotos"] else "/img/og-home.jpg"
     subt = " / ".join(x for x in [a["version"], a["transmision"], a["combustible"]] if x)
-    return f"""<a class="car-card" href="/{CARPETA}/{slug}/">
+    return f"""<a class="car-card" data-auto="{esc(a['id'])}" href="/{CARPETA}/{slug}/">
     <div class="car-image">
         <span class="car-badge {'new' if a['tipo'] == '0km' else ''}">{'0km' if a['tipo'] == '0km' else 'Usado'}</span>
         <img src="{esc(foto)}" alt="{esc(nombre_largo(a))}" loading="lazy" width="800" height="600">
@@ -533,11 +539,11 @@ def card_html(a, slug):
 
 def similares(a, autos, slugs, n=3):
     otros = [x for x in autos if x["id"] != a["id"]]
-    ref = a.get("precio") or 0
+    ref = (a.get("precio") or 0) if a.get("moneda", "ARS") == "ARS" else 0
 
     def clave(x):
         mismo_tipo = 0 if x["tipo"] == a["tipo"] else 1
-        dist = abs((x.get("precio") or 0) - ref) if ref and x.get("precio") else 10**12
+        dist = abs((x.get("precio") or 0) - ref) if ref and x.get("precio") and x["moneda"] == "ARS" else 10**12
         return (mismo_tipo, dist, -(x["anio"] or 0))
 
     return [(x, slugs[x["id"]]) for x in sorted(otros, key=clave)[:n]]
@@ -614,7 +620,7 @@ def pagina_auto(a, slug, autos, slugs, og_img, cfg):
     if a["color"]:
         specs.append(("Color", a["color"]))
     specs_html = "".join(
-        f'<div class="modal-spec"><span class="modal-spec-label">{esc(k)}</span><span class="modal-spec-value">{esc(v)}</span></div>'
+        f'<div class="modal-spec"><span class="modal-spec-label">{esc(k)}</span><span class="modal-spec-value"{" data-km" if k == "Kilometraje" else ""}>{esc(v)}</span></div>'
         for k, v in specs)
     equip_html = ""
     if a["equipamiento"]:
@@ -636,7 +642,7 @@ def pagina_auto(a, slug, autos, slugs, og_img, cfg):
 
     simular = ""
     if not es0 and a["precio"] and a["moneda"] == "ARS":
-        simular = f'<a class="btn btn-light" href="/?simular={a["precio"]}#simulador"><i class="fas fa-calculator"></i> Simular crédito</a>'
+        simular = f'<a class="btn btn-light ap-simular" href="/?simular={a["precio"]}#simulador"><i class="fas fa-calculator"></i> Simular crédito</a>'
 
     badges = f"""<span class="modal-badge {'new' if es0 else ''}">{'0km' if es0 else 'Usado'}</span>""" + (
         "" if es0 else '<span class="modal-badge"><i class="fas fa-clipboard-check"></i> Peritada</span>'
@@ -710,14 +716,14 @@ def pagina_auto(a, slug, autos, slugs, og_img, cfg):
         <nav class="ap-breadcrumb" aria-label="Ruta"><a href="/">Inicio</a><i class="fas fa-chevron-right"></i><a href="/{CARPETA}/">Stock</a><i class="fas fa-chevron-right"></i><span>{esc(nombre_corto(a))}</span></nav>
         <div class="ap-layout">
             <div class="ap-media">{galeria}</div>
-            <div class="ap-info">
+            <div class="ap-info" data-auto="{esc(a['id'])}" data-nombre="{esc(largo)}">
                 <div class="modal-badges">{badges}</div>
                 <h1 class="modal-title">{esc(nombre_corto(a))}</h1>
                 <p class="modal-subtitle">{esc(a['version'])}{(' · ' + esc(a['anio'])) if (a['anio'] and not es0) else ''}</p>
                 {precio_bloque}
                 <div class="ap-cta">
                     <a class="btn btn-wa" href="{esc(wa)}" target="_blank" rel="noopener" data-origen="pagina_auto"><i class="fab fa-whatsapp"></i> Consultar por WhatsApp</a>
-                    <a class="btn btn-dark" href="/?entrego={esc(urllib.request.quote(a['id']))}#tasacion"><i class="fas fa-exchange-alt"></i> Tengo un usado para entregar</a>
+                    <a class="btn btn-dark ap-entrego" href="/?entrego={esc(urllib.request.quote(a['id']))}#tasacion"><i class="fas fa-exchange-alt"></i> Tengo un usado para entregar</a>
                     <div class="ap-cta-row">
                         {simular}
                         <button class="btn btn-light" id="btnCompartir" type="button" data-id="{esc(a['id'])}" data-titulo="{esc(largo)} - ADG Autos" data-texto="Mirá este {esc(largo)} en ADG Autos"><i class="fas fa-share-alt"></i> Compartir</button>
@@ -735,6 +741,7 @@ def pagina_auto(a, slug, autos, slugs, og_img, cfg):
 <div class="ap-toast" id="apToast" role="status">Link copiado</div>
 {footer(cfg)}
 {script_pagina(cfg, a['id'], eventos)}
+{script_vivo(cfg)}
 </body>
 </html>
 """
@@ -816,6 +823,7 @@ def pagina_listado(autos, slugs, cfg):
 </main>
 {footer(cfg)}
 {script_pagina(cfg)}
+{script_vivo(cfg)}
 </body>
 </html>
 """
