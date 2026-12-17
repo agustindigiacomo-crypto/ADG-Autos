@@ -26,6 +26,7 @@ button:focus-visible{outline:3px solid #7a9cff;outline-offset:2px}
 button.suave{margin-top:28px;background:none;color:#333;border:1px solid #bbb;font-weight:500}
 .caja button{margin:0}
 .link{margin:0;color:#111;overflow-wrap:anywhere;user-select:all}
+.interes{color:#111;margin-top:2px}
 </style></head><body><header>ADG Autos</header><main>${cuerpo}</main></body></html>`;
 
 export const paginaActivar = () => marco('ADG Autos', `
@@ -66,6 +67,6 @@ export function paginaCotizacion(c, cot, motivo) {
     }
     if (c.cca?.length) valores += cajaValores('Guía CCA', c.cca, 'Valor de respaldo, sin ajustar por km ni estado.');
     return marco(auto, `<h1>${esc(auto)}</h1>${c.version ? `<p>${esc(c.version)}</p>` : ''}<p>${esc(datos)}</p><p>${esc(estado)}</p>
-${valores}<p class="rotulo" style="margin-top:16px">Consulta ${esc(c.codigo)} · recibida el ${fecha(c.fecha)}</p>
+${valores}${c.interes ? `<div class="caja"><div class="rotulo">Le interesa</div><p class="interes">${esc(c.interes)}</p></div>` : ''}<p class="rotulo" style="margin-top:16px">Consulta ${esc(c.codigo)} · recibida el ${fecha(c.fecha)}</p>
 <form method="post" action="/invitar"><button class="suave">Autorizar otro teléfono</button></form>`);
 }

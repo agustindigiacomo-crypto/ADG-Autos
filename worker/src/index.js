@@ -147,7 +147,7 @@ function leerConsulta(crudo) {
         codigo: j.codigo, anio: String(j.anio),
         marca: texto(j.marca, 60), modelo: texto(j.modelo, 60), version: texto(j.version, 120),
         km: texto(j.km, 12), combustible: texto(j.combustible, 20), transmision: texto(j.transmision, 20),
-        estado: texto(j.estado, 20), service: texto(j.service, 4), papeles: texto(j.papeles, 4),
+        estado: texto(j.estado, 20), interes: texto(j.interes, 160), service: texto(j.service, 4), papeles: texto(j.papeles, 4),
         marcaId: id(j.marcaId), modeloId: id(j.modeloId), versionId: id(j.versionId),
         // Si InfoAuto no respondía cuando el cliente cargó la web, llega el valor de la guía CCA
         cca: Array.isArray(j.cca) ? j.cca.slice(0, 40).map(v => ({ nombre: texto(v?.nombre, 120), precio: numero(v?.precio) })).filter(v => v.precio) : []

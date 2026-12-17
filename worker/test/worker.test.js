@@ -85,6 +85,12 @@ test('textos del cliente no pueden inyectar código en el panel', async () => {
     const p = await s.pedir('/c/ABCDEFGH23', null, 'GET', undefined, (await entrar(s)).cookie);
     assert.doesNotMatch(p.texto, /<script|<img/);
 });
+test('muestra el auto que le interesa', async () => {
+    const s = simular(); await mandar(s, { interes: 'Peugeot 308 2017 · $ 18.600.000' });
+    assert.match((await s.pedir('/c/ABCDEFGH23', null, 'GET', undefined, (await entrar(s)).cookie)).texto, /Le interesa.*Peugeot 308 2017/s);
+    const s2 = simular(); await mandar(s2);
+    assert.doesNotMatch((await s2.pedir('/c/ABCDEFGH23', null, 'GET', undefined, (await entrar(s2)).cookie)).texto, /Le interesa/);
+});
 test('rechaza consultas mal formadas o de otra web, y no pisa una existente', async () => {
     const s = simular();
     assert.equal((await mandar(s, {}, 'https://otra.com')).status, 403);

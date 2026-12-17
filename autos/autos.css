@@ -79,7 +79,7 @@
 .ap-cta { display: flex; flex-direction: column; gap: 10px; margin: 22px 0 26px; }
 .ap-cta-row { display: flex; gap: 10px; }
 .ap-cta-row .btn { flex: 1; }
-.ap-cta .btn, .ap-sold-cta .btn { justify-content: center; padding: 14px 18px; }
+.ap-cta .btn, .ap-sold-cta .btn { justify-content: center; text-align: center; padding: 14px 12px; }
 .btn-wa { background: var(--color-success); color: #fff; border-color: var(--color-success); font-size: 0.92rem; }
 .btn-wa:hover { background: #1ebe5a; border-color: #1ebe5a; transform: translateY(-2px); }
 .btn-light { background: var(--color-white); color: var(--color-black); border-color: var(--color-black); }
