@@ -111,6 +111,10 @@ test('clave de Inet incorrecta: un intento, pausa, y no muestra usuario ni clave
     const e = await s.pedir('/estado', null);
     assert.equal(e.cuerpo.ok, false); assert.doesNotMatch(e.texto, /mala|agustin/);
 });
+test('si Inet cambia los campos del login, /estado lo dice', async () => {
+    const e = await simular({ campos: ['a', 'b'] }).pedir('/estado', null);
+    assert.equal(e.cuerpo.estado, 422); assert.match(e.cuerpo.detalle, /usuario: Usuario es requerido/);
+});
 test('solo el cotizador, solo la web de ADG, con límite', async () => {
     const s = simular();
     assert.equal((await s.pedir('/marcas', 'https://otra.com')).status, 403);
