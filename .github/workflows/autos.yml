@@ -11,6 +11,7 @@ on:
     paths:
       - "scripts/generar_autos.py"
       - "autos/autos.css"
+      - "autos/vivo.js"
       - "script.js"
       - "styles.css"
       - "index.html"

@@ -326,7 +326,8 @@ function parsearCSV(texto) {
         for (const alias of aliasARS) {
             if (obj[alias] !== undefined && obj[alias] !== '') {
                 precio = numeroPlanilla(obj[alias]);
-                moneda = 'ARS';
+                // "USD 18500" en la columna de pesos se toma como dólares
+                moneda = /usd|u\$s|us\$|u\$d|d[oó]l/i.test(obj[alias]) ? 'USD' : 'ARS';
                 break;
             }
         }
