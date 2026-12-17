@@ -41,9 +41,18 @@ function buscarToken(j) {
     return null;
 }
 
+// Si cambian los nombres de los campos, la pausa anterior deja de contar
+const clavePausa = env => `login:pausa:${env.CAMPO_USUARIO}:${env.CAMPO_CLAVE}`;
+
+// Inet contesta { errors: [{ field, message }] } o { message }
+function mensajeDeError(j) {
+    const partes = Array.isArray(j?.errors) ? j.errors.map(e => `${e?.field ?? ''}: ${e?.message ?? ''}`) : [j?.message ?? j?.error];
+    return [...new Set(partes)].filter(p => typeof p === 'string').join(' · ').slice(0, 300);
+}
+
 async function ingresar(env) {
     if (!env.INET_USUARIO || !env.INET_CLAVE) throw new ErrorInet('faltan_credenciales');
-    const pausa = await env.KV.get('login:pausa', 'json');
+    const pausa = await env.KV.get(clavePausa(env), 'json');
     if (pausa) throw new ErrorInet('login_en_pausa', pausa.estado, pausa.detalle);
 
     const r = await fetch(env.INET_API + '/auth/login', {
@@ -60,8 +69,8 @@ async function ingresar(env) {
     const token = buscarToken(j);
 
     if (!r.ok || (!cookie && !token)) {
-        const detalle = limpiar(r.ok ? 'Ingresó pero no devolvió una sesión' : JSON.stringify(j?.message ?? j?.error ?? '').slice(0, 300), env);
-        await env.KV.put('login:pausa', JSON.stringify({ estado: r.status, detalle }), { expirationTtl: PAUSA_LOGIN });
+        const detalle = limpiar(r.ok ? 'Ingresó pero no devolvió una sesión' : mensajeDeError(j), env);
+        await env.KV.put(clavePausa(env), JSON.stringify({ estado: r.status, detalle }), { expirationTtl: PAUSA_LOGIN });
         throw new ErrorInet('login_rechazado', r.status, detalle);
     }
     const sesion = { cookie, token };

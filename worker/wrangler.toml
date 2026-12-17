@@ -9,8 +9,8 @@ keep_vars = true
 [vars]
 INET_API = "https://api-prendas.creditcar.com.ar/api"
 ORIGENES = "https://adgautos.com.ar,https://www.adgautos.com.ar"
-CAMPO_USUARIO = "username"
-CAMPO_CLAVE = "password"
+CAMPO_USUARIO = "usuario"
+CAMPO_CLAVE = "contrasenia"
 
 [[kv_namespaces]]
 binding = "KV"

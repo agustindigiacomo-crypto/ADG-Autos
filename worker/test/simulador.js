@@ -11,7 +11,7 @@ const DATOS = {
     'precio/460865/2020': 34100000
 };
 
-export function simular({ clave = 'buena', limite = true } = {}) {
+export function simular({ clave = 'buena', limite = true, campos = ['usuario', 'contrasenia'] } = {}) {
     const kv = new Map();
     let sesion = 0;
     const s = {
@@ -19,7 +19,7 @@ export function simular({ clave = 'buena', limite = true } = {}) {
         vencerSesion() { sesion++; },
         env: {
             INET_API: 'https://inet.prueba/api', ORIGENES: 'https://adgautos.com.ar,https://www.adgautos.com.ar',
-            CAMPO_USUARIO: 'username', CAMPO_CLAVE: 'password', INET_USUARIO: 'agustin', INET_CLAVE: clave,
+            CAMPO_USUARIO: campos[0], CAMPO_CLAVE: campos[1], INET_USUARIO: 'agustin', INET_CLAVE: clave,
             KV: {
                 get: async k => kv.has(k) ? JSON.parse(kv.get(k)) : null,
                 put: async (k, v) => { kv.set(k, v); }, delete: async k => { kv.delete(k); }
@@ -44,9 +44,10 @@ export function simular({ clave = 'buena', limite = true } = {}) {
             s.ingresos++;
             const c = JSON.parse(op.body);
             await new Promise(r => setTimeout(r, 5));
-            return c.password === 'buena'
+            if (!c.usuario || !c.contrasenia) return Response.json({ success: false, errors: [{ field: 'usuario', message: 'Usuario es requerido' }, { field: 'contrasenia', message: 'Contraseña es requerida' }] }, { status: 422 });
+            return c.contrasenia === 'buena'
                 ? new Response('{}', { headers: { 'Set-Cookie': `s=${sesion}; HttpOnly` } })
-                : Response.json({ message: `Clave mala para ${c.username}` }, { status: 400 });
+                : Response.json({ message: `Clave mala para ${c.usuario}` }, { status: 400 });
         }
         s.consultas++;
         if (op.headers.Cookie !== `s=${sesion}`) return Response.json({ message: 'Se requiere encabezado de autorizacion' }, { status: 401 });
