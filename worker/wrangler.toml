@@ -1,6 +1,6 @@
-# Servicio de valores InfoAuto para la tasación de adgautos.com.ar.
-# Usuario y clave de Inet NO van acá: se cargan en Cloudflare como secretos
-# INET_USUARIO e INET_CLAVE (ver README.md).
+# Cotización InfoAuto de los usados que ofrecen los clientes en adgautos.com.ar.
+# Las claves NO van acá: se cargan en Cloudflare como secretos
+# INET_USUARIO, INET_CLAVE y PANEL_CLAVE (ver README.md).
 name = "adg-infoauto"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
@@ -16,11 +16,17 @@ CAMPO_CLAVE = "password"
 binding = "KV"
 id = "b96221c9b83442bc99214c038f84f4ec"
 
-# Máximo 40 consultas por minuto por visitante (una tasación usa 4)
+# Máximo 40 consultas por minuto por visitante (una tasación usa 3)
 [[ratelimits]]
 name = "LIMITE"
 namespace_id = "1001"
 simple = { limit = 40, period = 60 }
+
+# Más estricto para enviar consultas y para probar la clave del panel
+[[ratelimits]]
+name = "LIMITE_ESTRICTO"
+namespace_id = "1002"
+simple = { limit = 6, period = 60 }
 
 [observability]
 enabled = true

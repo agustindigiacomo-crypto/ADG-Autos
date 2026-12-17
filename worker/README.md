@@ -1,28 +1,34 @@
-# Valores InfoAuto para la tasación
+# Cotización InfoAuto de los usados que ofrecen los clientes
 
-Servicio en Cloudflare que consulta el cotizador InfoAuto de Inet (CreditCar) con la cuenta de ADG
-y se lo pasa al formulario de tasación de adgautos.com.ar. Solo puede leer el cotizador.
+Cuando un cliente completa la tasación en adgautos.com.ar, este servicio cotiza su auto en InfoAuto
+con la cuenta de ADG en Inet (CreditCar). En el WhatsApp llega un link privado: lo abre ADG con su
+clave y ve el valor. El cliente nunca recibe un precio, ni en la página ni en el mensaje.
+
+Solo puede leer el cotizador de Inet.
 
 ## Puesta en marcha
 
-1. Cloudflare → **Workers & Pages → Create → Import a repository** → `adg-autos`.
+1. Cloudflare → **Workers & Pages → Create → Import a repository** → `ADG-Autos`.
    - Project name: `adg-infoauto`
    - Root directory (Advanced settings): `worker`
    - Lo demás queda como viene. **Deploy**.
 2. En `adg-infoauto` → **Settings → Variables and Secrets → Add**, tipo **Secret**:
    - `INET_USUARIO`: el usuario de Inet
    - `INET_CLAVE`: la clave de Inet
-3. Abrir `https://adg-infoauto.<tu-subdominio>.workers.dev/estado`. Tiene que decir `"ok":true`.
-4. Poner esa dirección (sin `/estado`) en `CONFIG.infoautoAPI`, en `script.js`.
+   - `PANEL_CLAVE`: una clave nueva, inventada para esto (8 caracteres o más). Es la que pide el link.
+3. Abrir `https://adg-infoauto.<subdominio>.workers.dev/estado`. Tiene que decir `"ok":true` y `"panel":true`.
+4. Poner esa dirección (sin `/estado` ni barra final) en `CONFIG.infoautoAPI`, en `script.js`.
+
+La clave del panel se pide una vez por teléfono y dura un año. Cambiar `PANEL_CLAVE` cierra todos los accesos.
 
 ## Si deja de andar
 
-La web pasa sola a la guía de la CCA. `/estado` dice el motivo:
+La consulta llega igual. Si Inet está caído, el link muestra el valor de la guía CCA. `/estado` dice el motivo:
 
 | motivo | qué hacer |
 |---|---|
-| `faltan_credenciales` | Cargar los dos secretos |
+| `faltan_credenciales` | Cargar los secretos de Inet |
 | `login_rechazado` / `login_en_pausa` | Cambió la clave de Inet: actualizar `INET_CLAVE` y esperar 15 minutos (no reintenta antes, para no bloquear la cuenta) |
 | `inet_error` / `sin_conexion` | Inet caído o cambió su sistema |
 
-Los valores se guardan 24 horas. Pruebas: `npm test`.
+Las consultas se guardan 180 días, sin nombre ni teléfono del cliente. Los valores de InfoAuto, 24 horas. Pruebas: `npm test`.

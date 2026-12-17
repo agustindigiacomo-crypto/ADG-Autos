@@ -11,7 +11,7 @@ const DATOS = {
     'precio/460865/2020': 34100000
 };
 
-export function simular({ clave = 'buena', limite = true } = {}) {
+export function simular({ clave = 'buena', limite = true, panel = 'clave-del-panel' } = {}) {
     const kv = new Map();
     let sesion = 0;
     const s = {
@@ -19,19 +19,23 @@ export function simular({ clave = 'buena', limite = true } = {}) {
         vencerSesion() { sesion++; },
         env: {
             INET_API: 'https://inet.prueba/api', ORIGENES: 'https://adgautos.com.ar,https://www.adgautos.com.ar',
-            CAMPO_USUARIO: 'username', CAMPO_CLAVE: 'password', INET_USUARIO: 'agustin', INET_CLAVE: clave,
+            CAMPO_USUARIO: 'username', CAMPO_CLAVE: 'password', INET_USUARIO: 'agustin', INET_CLAVE: clave, PANEL_CLAVE: panel,
             KV: {
                 get: async k => kv.has(k) ? JSON.parse(kv.get(k)) : null,
                 put: async (k, v) => { kv.set(k, v); }, delete: async k => { kv.delete(k); }
             },
-            LIMITE: { limit: async () => ({ success: limite }) }
+            LIMITE: { limit: async () => ({ success: limite }) },
+            LIMITE_ESTRICTO: { limit: async () => ({ success: limite }) }
         },
-        async pedir(ruta, origen = 'https://adgautos.com.ar', method = 'GET') {
+        async pedir(ruta, origen = 'https://adgautos.com.ar', method = 'GET', body = undefined, cookie = null) {
             const tareas = [];
-            const r = await worker.fetch(new Request('https://w.prueba' + ruta, { method, headers: origen ? { Origin: origen } : {} }),
+            const r = await worker.fetch(new Request('https://w.prueba' + ruta, { method, body, headers: { ...(origen ? { Origin: origen } : {}), ...(cookie ? { Cookie: cookie } : {}) } }),
                 s.env, { waitUntil: p => tareas.push(p) });
             await Promise.all(tareas);
-            return { status: r.status, headers: r.headers, cuerpo: await r.json() };
+            const texto = await r.text();
+            let cuerpo = texto;
+            try { cuerpo = JSON.parse(texto); } catch { /* es una página */ }
+            return { status: r.status, headers: r.headers, cuerpo, texto };
         }
     };
     globalThis.fetch = async (url, op) => {

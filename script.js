@@ -30,10 +30,6 @@ const CONFIG = {
         anticipo_min: 20,      // % mínimo de anticipo
     },
 
-    // Servicio que trae los valores InfoAuto desde Inet (carpeta worker/, corre en Cloudflare).
-    // Vacío = la tasación usa solo la guía de la CCA.
-    infoautoAPI: '',
-
     // Si la planilla falla, usar datos demo
     usarDemoSiFalla: true,
 
@@ -1245,95 +1241,32 @@ function enviarContacto(e) {
 
 /* ============================================
    TASACIÓN
-   Marca → modelo → año → versión y el valor de referencia salen de InfoAuto, a través
-   del servicio de ADG en Cloudflare (carpeta worker/), que consulta el cotizador de Inet.
-   Si ese servicio no responde, se usa la guía oficial de la CCA. Si tampoco responde,
-   cada campo pasa a texto libre y el mensaje sale sin valor: la tasación nunca se pierde.
-   El valor va en el mensaje que arma el cliente, así que lo ve: por eso se explica
-   de dónde sale y que no es una oferta.
+   Marca → modelo → año → versión salen de la guía oficial de la CCA
+   (nuestrosautos.cca.org.ar, la misma que usa la Cámara en su web).
+   El valor de referencia va en el mensaje que arma el cliente, así que lo ve:
+   por eso se explica de dónde sale y que no es una oferta.
+   Si la guía no responde, cada campo pasa a texto libre y el mensaje sale sin valor.
    ============================================ */
 const CCA_API = 'https://nuestrosautos.cca.org.ar/api/classifieds';
 const TAS_OTRO = '__otro';
 const TAS_NOSE = '__nose';
 const tasCache = {};
-let tasFuente = null;    // FUENTE_INFOAUTO o FUENTE_CCA, según cuál responda
-let tasVersiones = [];   // versiones del año elegido
-let tasRef = null;       // valor de referencia: { promesa, listo, valor: { precio } | { min, max } | null }
+let tasVersiones = [];   // [{ version, precio }] del año elegido
 
-async function tasGet(url) {
-    if (tasCache[url]) return tasCache[url];
+async function ccaGet(ruta) {
+    if (tasCache[ruta]) return tasCache[ruta];
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 8000);
     try {
-        const res = await fetch(url, { signal: ctrl.signal });
-        if (!res.ok) throw new Error('Tasación: ' + res.status);
-        return (tasCache[url] = await res.json());
+        const res = await fetch(CCA_API + ruta, { signal: ctrl.signal });
+        if (!res.ok) throw new Error('CCA ' + res.status);
+        const data = await res.json();
+        if (!Array.isArray(data)) throw new Error('Respuesta inesperada');
+        tasCache[ruta] = data;
+        return data;
     } finally {
         clearTimeout(t);
     }
-}
-
-async function tasLista(url) {
-    const data = await tasGet(url);
-    if (!Array.isArray(data)) throw new Error('Respuesta inesperada');
-    return data;
-}
-
-const FUENTE_INFOAUTO = {
-    nombre: 'InfoAuto',
-    ayuda: 'Las versiones salen de la guía de precios InfoAuto.',
-    aclaracion: 'Valor de lista de la guía InfoAuto.',
-    url: ruta => CONFIG.infoautoAPI.replace(/\/$/, '') + ruta,
-    async marcas() {
-        return (await tasLista(this.url('/marcas'))).map(m => ({ valor: m.id, texto: m.nombre }));
-    },
-    async modelos(marca) {
-        return (await tasLista(this.url(`/modelos/${marca}`))).map(m => ({ valor: m.id, texto: m.nombre }));
-    },
-    async anios(marca, modelo) {
-        const m = (await tasLista(this.url(`/modelos/${marca}`))).find(x => String(x.id) === modelo);
-        return (m && m.anios) || [];
-    },
-    async versiones(marca, modelo, anio) {
-        return (await tasLista(this.url(`/versiones/${marca}/${modelo}/${anio}`))).map(v => ({ version: v.nombre, id: v.id }));
-    },
-    precio(version, anio) { return tasGet(this.url(`/precio/${version.id}/${anio}`)); },
-    rango(marca, modelo, anio) { return tasGet(this.url(`/rango/${marca}/${modelo}/${anio}`)); }
-};
-
-const FUENTE_CCA = {
-    nombre: 'CCA',
-    ayuda: 'Las versiones salen de la guía oficial de la Cámara del Comercio Automotor.',
-    aclaracion: 'Valor de lista de la guía oficial de la Cámara del Comercio Automotor.',
-    async marcas() {
-        return (await tasLista(CCA_API + '/listamarcas')).map(m => ({ valor: m.name, texto: m.name }));
-    },
-    async modelos(marca) {
-        return (await tasLista(CCA_API + '/listamodelos/' + encodeURIComponent(marca))).map(m => ({ valor: m.id, texto: m.name }));
-    },
-    async anios(marca, modelo) {
-        return (await tasLista(`${CCA_API}/listaversionanio/${encodeURIComponent(modelo)}/null`)).map(a => parseInt(a.name, 10));
-    },
-    async versiones(marca, modelo, anio) {
-        return (await tasLista(`${CCA_API}/listaversionanio/${encodeURIComponent(modelo)}/${encodeURIComponent(anio)}`))
-            .map(v => ({ version: tasLimpiarVersion(v.version), precio: tasPrecioNumero(v.precio) }));
-    },
-    async precio(version) { return { precio: version.precio }; },
-    async rango() {
-        const p = tasVersiones.map(v => v.precio).filter(Boolean);
-        return p.length ? { min: Math.min(...p), max: Math.max(...p) } : null;
-    }
-};
-
-// Se pide apenas el cliente elige la versión: cuando llega a "Enviar", el valor ya está
-function tasPedirReferencia(promesa) {
-    const ref = { listo: false, valor: null };
-    ref.promesa = promesa.catch(() => null).then(v => {
-        ref.valor = v && (v.precio || v.max) ? v : null;
-        ref.listo = true;
-        return ref.valor;
-    });
-    tasRef = ref;
 }
 
 function tasEl(campo) { return document.getElementById('tas-' + campo); }
@@ -1365,30 +1298,21 @@ function tasLlenar(campo, items, placeholder, textoOtro) {
 function tasLibreDesde(campos) {
     campos.forEach(c => tasModo(c, 'libre'));
     tasVersiones = [];
-    tasRef = null;
     tasActualizarAyuda();
 }
 
 function tasActualizarAyuda(texto) {
     const ayuda = document.getElementById('tas-version-ayuda');
-    if (ayuda) ayuda.textContent = texto || (tasFuente ? tasFuente.ayuda : '');
+    if (ayuda) ayuda.textContent = texto || 'Las versiones salen de la guía oficial de la Cámara del Comercio Automotor.';
 }
 
 async function initTasacion() {
     if (!tasEl('marca')) return;
-    for (const fuente of [CONFIG.infoautoAPI && FUENTE_INFOAUTO, FUENTE_CCA].filter(Boolean)) {
-        try {
-            const marcas = await fuente.marcas();
-            if (!marcas.length) throw new Error('Lista de marcas vacía');
-            tasFuente = fuente;
-            tasLlenar('marca', marcas, 'Elegí la marca', 'Otra marca…');
-            tasActualizarAyuda();
-            break;
-        } catch (e) {
-            console.warn(`Guía ${fuente.nombre} no disponible:`, e);
-        }
-    }
-    if (!tasFuente) {
+    try {
+        const marcas = await ccaGet('/listamarcas');
+        tasLlenar('marca', marcas.map(m => ({ valor: m.name, texto: m.name })), 'Elegí la marca', 'Otra marca…');
+    } catch (e) {
+        console.warn('Guía CCA no disponible, tasación en modo manual:', e);
         tasLibreDesde(['marca', 'modelo', 'anio', 'version']);
         tasActualizarAyuda(' ');
     }
@@ -1398,19 +1322,18 @@ async function initTasacion() {
         tasModo('anio', 'espera', 'Elegí primero el modelo');
         tasModo('version', 'espera', 'Elegí primero el año');
         tasVersiones = [];
-        tasRef = null;
         if (marca === TAS_OTRO) { tasModo('marca', 'otro'); tasLibreDesde(['modelo', 'anio', 'version']); tasOtro('marca').focus(); return; }
         tasModo('marca', 'lista');
         if (!marca) { tasModo('modelo', 'espera', 'Elegí primero la marca'); return; }
         tasModo('modelo', 'espera', 'Cargando modelos…');
         try {
-            const modelos = await tasFuente.modelos(marca);
+            const modelos = await ccaGet('/listamodelos/' + encodeURIComponent(marca));
             if (tasEl('marca').value !== marca) return; // cambió mientras cargaba
-            const items = modelos.slice()
+            const items = modelos
+                .map(m => ({ valor: m.id, texto: m.name }))
                 .sort((x, y) => x.texto.localeCompare(y.texto, 'es'));
             tasLlenar('modelo', items, 'Elegí el modelo', 'Otro modelo…');
         } catch (e) {
-            if (tasEl('marca').value !== marca) return;
             tasLibreDesde(['modelo', 'anio', 'version']);
         }
     });
@@ -1419,28 +1342,26 @@ async function initTasacion() {
         const modelo = tasEl('modelo').value;
         tasModo('version', 'espera', 'Elegí primero el año');
         tasVersiones = [];
-        tasRef = null;
         if (modelo === TAS_OTRO) { tasModo('modelo', 'otro'); tasLibreDesde(['anio', 'version']); tasOtro('modelo').focus(); return; }
         tasModo('modelo', 'lista');
         if (!modelo) { tasModo('anio', 'espera', 'Elegí primero el modelo'); return; }
         tasModo('anio', 'espera', 'Cargando años…');
         try {
-            const anios = await tasFuente.anios(tasEl('marca').value, modelo);
+            const anios = await ccaGet(`/listaversionanio/${encodeURIComponent(modelo)}/null`);
             if (tasEl('modelo').value !== modelo) return;
-            const items = anios.filter(n => n > 1900)
+            const items = anios
+                .map(a => parseInt(a.name, 10)).filter(n => n > 1900)
                 .sort((x, y) => y - x)
                 .map(n => ({ valor: n, texto: n }));
             tasLlenar('anio', items, 'Elegí el año', 'Otro año…');
         } catch (e) {
-            if (tasEl('modelo').value !== modelo) return;
             tasLibreDesde(['anio', 'version']);
         }
     });
 
     tasEl('anio').addEventListener('change', async () => {
-        const marca = tasEl('marca').value, modelo = tasEl('modelo').value, anio = tasEl('anio').value;
+        const modelo = tasEl('modelo').value, anio = tasEl('anio').value;
         tasVersiones = [];
-        tasRef = null;
         if (anio === TAS_OTRO) {
             tasModo('anio', 'otro'); tasLibreDesde(['version']); tasOtro('anio').focus();
             tasActualizarAyuda('Ese año no figura en la guía: escribí la versión como la conozcas.');
@@ -1450,33 +1371,25 @@ async function initTasacion() {
         if (!anio) { tasModo('version', 'espera', 'Elegí primero el año'); return; }
         tasModo('version', 'espera', 'Cargando versiones…');
         try {
-            const versiones = await tasFuente.versiones(marca, modelo, anio);
-            if (tasEl('anio').value !== anio || tasEl('modelo').value !== modelo) return;
-            tasVersiones = versiones.filter(v => v.version);
+            const versiones = await ccaGet(`/listaversionanio/${encodeURIComponent(modelo)}/${encodeURIComponent(anio)}`);
+            if (tasEl('anio').value !== anio) return;
+            tasVersiones = versiones
+                .map(v => ({ version: tasLimpiarVersion(v.version), precio: tasPrecioNumero(v.precio) }))
+                .filter(v => v.version);
             const items = tasVersiones.map((v, i) => ({ valor: i, texto: v.version }));
             tasLlenar('version', items, 'Elegí la versión', 'No sé cuál es / no figura');
             tasActualizarAyuda();
         } catch (e) {
-            if (tasEl('anio').value !== anio || tasEl('modelo').value !== modelo) return;
             tasLibreDesde(['version']);
         }
     });
 
     tasEl('version').addEventListener('change', () => {
-        const v = tasEl('version').value, anio = tasEl('anio').value;
-        tasRef = null;
-        if (v === TAS_NOSE) {
-            tasPedirReferencia(tasFuente.rango(tasEl('marca').value, tasEl('modelo').value, anio));
-            tasModo('version', 'otro'); 
-            tasOtro('version').placeholder = 'Si sabés algo, escribilo (opcional)';
-            return;
-        }
+        const v = tasEl('version').value;
+        if (v === TAS_NOSE) { tasModo('version', 'otro'); tasOtro('version').placeholder = 'Si sabés algo, escribilo (opcional)'; return; }
         tasModo('version', 'lista');
         const elegida = tasVersiones[parseInt(v, 10)];
-        if (elegida) {
-            tasPedirReferencia(tasFuente.precio(elegida, anio));
-            tasInferirMecanica(elegida.version);
-        }
+        if (elegida) tasInferirMecanica(elegida.version);
     });
 
     // Km con separador de miles mientras se escribe
@@ -1504,9 +1417,9 @@ function tasInferirMecanica(version) {
     const v = ' ' + version.toLowerCase() + ' ';
     const trans = tasEl('transmision'), comb = tasEl('combustible');
     if (/\bcvt\b/.test(v)) trans.value = 'CVT';
-    else if (/\b(a\/t|at|aut|automatica|automático|automatico|tiptronic|dsg|steptronic)\b|\bat\d|\d\s?(hp|cv) a\b/.test(v)) trans.value = 'Automática';
+    else if (/\b(a\/t|at|aut|automatica|automático|automatico|tiptronic|dsg|steptronic)\b|\bat\d/.test(v)) trans.value = 'Automática';
     else if (/\b(m\/t|mt|\d?mt|manual)\b|\d mt\b|\dmt\b/.test(v)) trans.value = 'Manual';
-    if (/\b(diesel|tdi|hdi|tdci|crdi|dci|jtd|multijet|turbodiesel|\d*td)\b/.test(v)) comb.value = 'Diésel';
+    if (/\b(diesel|tdi|hdi|tdci|crdi|dci|jtd|multijet|turbodiesel|td)\b/.test(v)) comb.value = 'Diésel';
     else if (/\b(hibrido|híbrido|hybrid|hev|phev)\b/.test(v)) comb.value = 'Híbrido';
     else if (/\bgnc\b/.test(v)) comb.value = 'GNC';
 }
@@ -1537,6 +1450,8 @@ function enviarTasacion(e) {
     e.preventDefault();
     const v = id => (document.getElementById(id).value || '').trim();
     const selVersion = tasEl('version');
+    const versionElegida = (!selVersion.hidden && selVersion.value !== '' && selVersion.value !== TAS_NOSE)
+        ? tasVersiones[parseInt(selVersion.value, 10)] : null;
     const noSabeVersion = !selVersion.hidden && selVersion.value === TAS_NOSE;
 
     const datos = {
@@ -1576,34 +1491,36 @@ function enviarTasacion(e) {
     L.push('*Contacto*');
     L.push(`${datos.nombre} · ${datos.telefono}`);
 
-    const ref = tasRef;
-    const armarLink = valor => {
-        if (valor) {
-            L.push('');
-            L.push('───────────────');
-            L.push(`*Valor de referencia ${tasFuente.nombre} · ${tasMesGuia()}*`);
-            if (valor.precio || valor.min === valor.max) L.push(`*${tasPesos(valor.precio || valor.min)}*`);
-            else L.push(`Entre *${tasPesos(valor.min)}* y *${tasPesos(valor.max)}* según versión`);
-            L.push(`_${tasFuente.aclaracion} La tasación final depende del peritaje, el estado y los km._`);
-        }
-        trackEvent('formulario_tasacion', {
-            marca: datos.marca,
-            modelo: datos.modelo,
-            anio: datos.anio,
-            fuente: tasFuente ? tasFuente.nombre : 'ninguna',
-            referencia: !valor ? 'ninguna' : valor.precio ? 'version' : 'rango'
-        });
-        return `https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(L.join('\n'))}`;
-    };
+    // Valor de referencia de la guía CCA
+    let referencia = 'ninguna';
+    const precios = tasVersiones.map(x => x.precio).filter(Boolean);
+    if (versionElegida && versionElegida.precio) {
+        referencia = 'version';
+        L.push('');
+        L.push('───────────────');
+        L.push(`*Valor de referencia CCA · ${tasMesGuia()}*`);
+        L.push(`*${tasPesos(versionElegida.precio)}*`);
+    } else if (noSabeVersion && precios.length) {
+        referencia = 'rango';
+        const min = Math.min(...precios), max = Math.max(...precios);
+        L.push('');
+        L.push('───────────────');
+        L.push(`*Valor de referencia CCA · ${tasMesGuia()}*`);
+        L.push(min === max ? `*${tasPesos(min)}*` : `Entre *${tasPesos(min)}* y *${tasPesos(max)}* según versión`);
+    }
+    if (referencia !== 'ninguna') {
+        L.push('_Valor de lista de la guía oficial de la Cámara del Comercio Automotor. La tasación final depende del peritaje, el estado y los km._');
+    }
 
-    // Se abre en el mismo clic para que el navegador no lo bloquee como ventana emergente
-    if (!ref || ref.listo) { window.open(armarLink(ref && ref.valor), '_blank'); return; }
-    // El valor todavía está en camino: se espera hasta 4 segundos; si no llega, sale sin valor
-    const ventana = window.open('', '_blank');
-    Promise.race([ref.promesa, new Promise(r => setTimeout(r, 4000, null))]).then(valor => {
-        const link = armarLink(valor);
-        if (ventana) ventana.location.href = link; else window.location.href = link;
+    trackEvent('formulario_tasacion', {
+        marca: datos.marca,
+        modelo: datos.modelo,
+        anio: datos.anio,
+        referencia_cca: referencia
     });
+
+    // Se abre en el mismo clic (sin esperas) para que el navegador no lo bloquee como ventana emergente
+    window.open(`https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(L.join('\n'))}`, '_blank');
 }
 
 initTasacion();

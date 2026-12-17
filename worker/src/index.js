@@ -1,18 +1,26 @@
-/* Valores InfoAuto para la tasación de adgautos.com.ar, con la cuenta de ADG en Inet (CreditCar).
+/* Cotización InfoAuto de los usados que ofrecen los clientes en adgautos.com.ar,
+   con la cuenta de ADG en Inet (CreditCar). La cotización es SOLO para ADG.
 
-   La web es pública, así que el usuario y la clave no pueden estar ahí: viven acá como secretos.
-   Este servicio SOLO sabe consultar el cotizador. No puede tocar préstamos, solicitudes ni cuentas.
+   Qué ve el cliente: las listas para elegir su auto. Nunca un precio: por eso no hay
+   ninguna ruta pública que los devuelva, ni siquiera "escondida" en el navegador.
+   GET  /marcas                           → [{ id, nombre }]
+   GET  /modelos/:marca                   → [{ id, nombre, anios }]
+   GET  /versiones/:marca/:modelo/:anio   → [{ id, nombre }]
+   POST /consulta                         → recibe el auto del cliente; responde sin precio
 
-   GET /marcas                              → [{ id, nombre }]
-   GET /modelos/:marca                      → [{ id, nombre, anios }]
-   GET /versiones/:marca/:modelo/:anio      → [{ id, nombre }]
-   GET /precio/:version/:anio               → { precio }
-   GET /rango/:marca/:modelo/:anio          → { min, max }   (cuando el cliente no sabe la versión)
-   GET /estado                              → diagnóstico, sin datos sensibles                       */
+   Qué ve ADG:
+   GET  /c/:codigo                        → la cotización, con la clave del panel
+   GET  /estado                           → diagnóstico, sin datos sensibles
+
+   Solo sabe leer el cotizador de Inet: no puede tocar préstamos, solicitudes ni cuentas. */
+
+import { paginaClave, paginaCotizacion, paginaAviso } from './paginas.js';
 
 const DIA = 86400;
 const PAUSA_LOGIN = 15 * 60;      // si Inet rechaza el ingreso, no reintentar: evita bloquear la cuenta
 const DURACION_SESION = 6 * 3600;
+const GUARDAR_CONSULTA = 180 * DIA;
+const MAX_VERSIONES = 35;         // Cloudflare permite 50 pedidos externos por consulta
 const AGENTE = 'ADG-Autos-Tasacion/1.0 (+https://adgautos.com.ar)';
 
 class ErrorInet extends Error {
@@ -42,15 +50,16 @@ async function ingresar(env) {
         body: JSON.stringify({ [env.CAMPO_USUARIO]: env.INET_USUARIO, [env.CAMPO_CLAVE]: env.INET_CLAVE }),
         signal: AbortSignal.timeout(8000)
     });
-    const texto = await r.text();
+    const respuesta = await r.text();
+    if (r.status >= 500) throw new ErrorInet('inet_error', r.status); // Inet caído: no es problema de la clave
     let j = null;
-    try { j = JSON.parse(texto); } catch { /* respuesta vacía o no JSON */ }
+    try { j = JSON.parse(respuesta); } catch { /* respuesta vacía o no JSON */ }
     const cookie = r.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
     const token = buscarToken(j);
 
     if (!r.ok || (!cookie && !token)) {
         const detalle = limpiar(r.ok ? 'Ingresó pero no devolvió una sesión' : JSON.stringify(j?.message ?? j?.error ?? '').slice(0, 300), env);
-        if (r.status < 500) await env.KV.put('login:pausa', JSON.stringify({ estado: r.status, detalle }), { expirationTtl: PAUSA_LOGIN });
+        await env.KV.put('login:pausa', JSON.stringify({ estado: r.status, detalle }), { expirationTtl: PAUSA_LOGIN });
         throw new ErrorInet('login_rechazado', r.status, detalle);
     }
     const sesion = { cookie, token };
@@ -92,7 +101,7 @@ async function conCache(env, ctx, clave, traer) {
     const guardado = await env.KV.get('v1:' + clave, 'json');
     if (guardado !== null) return guardado;
     const valor = await traer();
-    const vacio = Array.isArray(valor) ? !valor.length : !(valor.precio || valor.max);
+    const vacio = Array.isArray(valor) ? !valor.length : !valor.precio;
     if (!vacio) ctx.waitUntil(env.KV.put('v1:' + clave, JSON.stringify(valor), { expirationTtl: DIA }));
     return valor;
 }
@@ -112,21 +121,122 @@ const versiones = (env, ctx, marca, modelo, anio) => conCache(env, ctx, `version
 const precio = (env, ctx, version, anio) => conCache(env, ctx, `precio:${version}:${anio}`, async () =>
     ({ precio: numero(await inet(env, `precio/${version}/${anio}`)) }));
 
-const rango = (env, ctx, marca, modelo, anio) => conCache(env, ctx, `rango:${marca}:${modelo}:${anio}`, async () => {
-    const ids = (await versiones(env, ctx, marca, modelo, anio)).map(v => v.id);
-    if (ids.length > 30) return { min: 0, max: 0 }; // límite de pedidos por consulta de Cloudflare
-    const precios = [];
-    for (let i = 0; i < ids.length; i += 5) {       // de a 5, para no cargar a Inet
-        const tanda = await Promise.all(ids.slice(i, i + 5).map(id => inet(env, `precio/${id}/${anio}`)));
-        precios.push(...tanda.map(numero).filter(Boolean));
-    }
-    return precios.length ? { min: Math.min(...precios), max: Math.max(...precios) } : { min: 0, max: 0 };
+/* ---------- Consultas de clientes ---------- */
+
+const CODIGO = /^[A-HJ-NP-Z2-9]{10}$/;
+const id = v => /^\d{1,9}$/.test(String(v ?? '')) ? String(v) : null;
+const texto = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+function leerConsulta(crudo) {
+    if (crudo.length > 3000) return null;
+    let j;
+    try { j = JSON.parse(crudo); } catch { return null; }
+    if (!j || !CODIGO.test(j.codigo) || !/^(19|20)\d\d$/.test(String(j.anio))) return null;
+    const c = {
+        codigo: j.codigo, anio: String(j.anio),
+        marca: texto(j.marca, 60), modelo: texto(j.modelo, 60), version: texto(j.version, 120),
+        km: texto(j.km, 12), combustible: texto(j.combustible, 20), transmision: texto(j.transmision, 20),
+        estado: texto(j.estado, 20), service: texto(j.service, 4), papeles: texto(j.papeles, 4),
+        marcaId: id(j.marcaId), modeloId: id(j.modeloId), versionId: id(j.versionId),
+        // Si InfoAuto no respondía cuando el cliente cargó la web, llega el valor de la guía CCA
+        cca: Array.isArray(j.cca) ? j.cca.slice(0, 40).map(v => ({ nombre: texto(v?.nombre, 120), precio: numero(v?.precio) })).filter(v => v.precio) : []
+    };
+    return c.marca && c.modelo && ((c.marcaId && c.modeloId) || c.cca.length) ? c : null;
+}
+
+// Una versión sin precio en Inet no tiene que tirar abajo las demás
+const precioOCero = (env, ctx, version, anio) => precio(env, ctx, version, anio).then(p => p.precio, e => {
+    if (e.codigo === 'inet_error' && e.estado >= 400 && e.estado < 500 && e.estado !== 401 && e.estado !== 429) return 0;
+    throw e;
 });
+
+async function cotizar(env, ctx, c) {
+    if (!c.marcaId || !c.modeloId) return null;
+    const todas = await versiones(env, ctx, c.marcaId, c.modeloId, c.anio);
+    const elegida = todas.filter(v => String(v.id) === c.versionId);
+    const aCotizar = elegida.length ? elegida : todas.slice(0, MAX_VERSIONES);
+    const items = [];
+    for (let i = 0; i < aCotizar.length; i += 5) {   // de a 5, para no cargar a Inet
+        items.push(...await Promise.all(aCotizar.slice(i, i + 5).map(async v =>
+            ({ nombre: v.nombre, precio: await precioOCero(env, ctx, v.id, c.anio) }))));
+    }
+    return { fecha: Date.now(), items, exacta: elegida.length === 1, faltan: elegida.length ? 0 : todas.length - aCotizar.length };
+}
+
+async function guardarCotizacion(env, ctx, c) {
+    const cot = await cotizar(env, ctx, c);
+    if (cot) await env.KV.put('cotizacion:' + c.codigo, JSON.stringify(cot), { expirationTtl: GUARDAR_CONSULTA });
+    return cot;
+}
+
+async function recibirConsulta(request, env, ctx) {
+    const c = leerConsulta(await request.text());
+    if (!c) return { error: 'datos' };
+    if (await env.KV.get('consulta:' + c.codigo, 'json')) return { ok: true }; // no se pisa una ya recibida
+    c.fecha = Date.now();
+    await env.KV.put('consulta:' + c.codigo, JSON.stringify(c), { expirationTtl: GUARDAR_CONSULTA });
+    // Se cotiza en el momento, después de responderle al cliente
+    ctx.waitUntil(guardarCotizacion(env, ctx, c).catch(e => console.error('Cotizar', c.codigo, e.codigo ?? e.name, e.estado ?? '')));
+    return { ok: true };
+}
+
+/* ---------- Panel privado ---------- */
+
+async function firma(clave) {
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(clave), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const f = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('panel-adg-v1'));
+    return [...new Uint8Array(f)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function iguales(a, b) {
+    let d = a.length ^ b.length;
+    for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return d === 0;
+}
+
+async function panel(request, env, ctx, codigo, ip) {
+    const html = (cuerpo, status = 200, extra = {}) => new Response(cuerpo, {
+        status,
+        headers: {
+            'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
+            'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
+            ...extra
+        }
+    });
+    if (!env.PANEL_CLAVE || env.PANEL_CLAVE.length < 8) {
+        return html(paginaAviso('Falta configurar el acceso', 'Cargá el secreto PANEL_CLAVE (8 caracteres o más) en Cloudflare.'), 503);
+    }
+    const valida = await firma(env.PANEL_CLAVE);
+
+    if (request.method === 'POST') {
+        if (!(await env.LIMITE_ESTRICTO.limit({ key: 'clave:' + ip })).success) return html(paginaClave('Demasiados intentos. Esperá un minuto.'), 429);
+        const escrita = String((await request.formData()).get('clave') ?? '');
+        if (!iguales(await firma(escrita || ' '), valida)) return html(paginaClave('La clave no es correcta.'), 401);
+        return html('', 303, {
+            Location: '/c/' + codigo,
+            'Set-Cookie': `adg_panel=${valida}; Path=/c/; Max-Age=${365 * DIA}; HttpOnly; Secure; SameSite=Lax`
+        });
+    }
+
+    const cookie = (request.headers.get('Cookie') ?? '').match(/(?:^|;\s*)adg_panel=([0-9a-f]{64})/)?.[1] ?? '';
+    // Sin la clave no se dice nada del auto, ni si el código existe
+    if (!iguales(cookie, valida)) return html(paginaClave(), 401);
+
+    const c = await env.KV.get('consulta:' + codigo, 'json');
+    if (!c) return html(paginaAviso('No encuentro esta consulta', 'Puede tardar unos segundos en aparecer: probá actualizar. Los datos del auto están en el WhatsApp del cliente.'), 404);
+    let cot = await env.KV.get('cotizacion:' + codigo, 'json'), motivo = null;
+    if (!cot) {
+        try { cot = await guardarCotizacion(env, ctx, c); }
+        catch (e) { motivo = e.codigo ?? 'sin_conexion'; console.error('Panel', codigo, motivo, e.estado ?? ''); }
+    }
+    return html(paginaCotizacion(c, cot, motivo));
+}
 
 async function estado(env, ctx) {
     try {
         const m = lista(await inet(env, 'marcas'));
-        return { ok: true, marcas: m.length };
+        return { ok: true, marcas: m.length, panel: (env.PANEL_CLAVE ?? '').length >= 8 };
     } catch (e) {
         return { ok: false, motivo: e.codigo ?? 'sin_conexion', estado: e.estado, detalle: e.detalle };
     }
@@ -136,8 +246,6 @@ const RUTAS = [
     [/^\/marcas$/, marcas],
     [/^\/modelos\/(\d{1,9})$/, modelos],
     [/^\/versiones\/(\d{1,9})\/(\d{1,9})\/((?:19|20)\d\d)$/, versiones],
-    [/^\/precio\/(\d{1,9})\/((?:19|20)\d\d)$/, precio],
-    [/^\/rango\/(\d{1,9})\/(\d{1,9})\/((?:19|20)\d\d)$/, rango],
     [/^\/estado$/, estado]
 ];
 
@@ -150,17 +258,29 @@ export default {
             status,
             headers: {
                 'Content-Type': 'application/json; charset=utf-8',
-                'Cache-Control': status === 200 && pathname !== '/estado' ? 'public, max-age=3600' : 'no-store',
+                'Cache-Control': status === 200 && request.method === 'GET' && pathname !== '/estado' ? 'public, max-age=3600' : 'no-store',
                 Vary: 'Origin',
                 ...(permitido ? { 'Access-Control-Allow-Origin': origen } : {})
             }
         });
 
+        const ip = request.headers.get('CF-Connecting-IP') ?? 'sin-ip';
+
+        const privada = pathname.match(/^\/c\/([^/]+)$/);
+        if (privada && CODIGO.test(privada[1]) && ['GET', 'POST'].includes(request.method)) {
+            if (!(await env.LIMITE.limit({ key: ip })).success) return responder({ error: 'demasiadas_consultas' }, 429);
+            return panel(request, env, ctx, privada[1], ip);
+        }
+        if (pathname === '/consulta' && request.method === 'POST') {
+            if (!permitido) return responder({ error: 'origen' }, 403);
+            if (!(await env.LIMITE_ESTRICTO.limit({ key: 'consulta:' + ip })).success) return responder({ error: 'demasiadas_consultas' }, 429);
+            const r = await recibirConsulta(request, env, ctx);
+            return responder(r, r.ok ? 200 : 400);
+        }
         if (request.method !== 'GET') return responder({ error: 'metodo' }, 405);
         // Solo la web de ADG. /estado se puede abrir directo en el navegador para ver si anda.
         if (!permitido && pathname !== '/estado') return responder({ error: 'origen' }, 403);
 
-        const ip = request.headers.get('CF-Connecting-IP') ?? 'sin-ip';
         if (!(await env.LIMITE.limit({ key: ip })).success) return responder({ error: 'demasiadas_consultas' }, 429);
 
         for (const [patron, accion] of RUTAS) {
