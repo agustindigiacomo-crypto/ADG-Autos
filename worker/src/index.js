@@ -9,12 +9,14 @@
    POST /consulta                         → recibe el auto del cliente; responde sin precio
 
    Qué ve ADG:
-   GET  /c/:codigo                        → la cotización, con la clave del panel
+   GET  /c/:codigo                        → la cotización, solo en un teléfono autorizado
+   /activar                               → autoriza el primer teléfono; después queda cerrado
+   /activar/:invitacion                   → autoriza otro, con un link de un solo uso
    GET  /estado                           → diagnóstico, sin datos sensibles
 
    Solo sabe leer el cotizador de Inet: no puede tocar préstamos, solicitudes ni cuentas. */
 
-import { paginaClave, paginaCotizacion, paginaAviso } from './paginas.js';
+import { paginaCotizacion, paginaAviso, paginaActivar, paginaInvitacion } from './paginas.js';
 
 const DIA = 86400;
 const PAUSA_LOGIN = 15 * 60;      // si Inet rechaza el ingreso, no reintentar: evita bloquear la cuenta
@@ -182,46 +184,65 @@ async function recibirConsulta(request, env, ctx) {
 
 /* ---------- Panel privado ---------- */
 
-async function firma(clave) {
-    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(clave), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const f = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('panel-adg-v1'));
-    return [...new Uint8Array(f)].map(b => b.toString(16).padStart(2, '0')).join('');
+/* Sin claves para escribir: cada teléfono autorizado guarda una llave propia en una cookie.
+   Acá se guarda solo su huella (SHA-256), que no sirve para entrar. */
+
+const VENCE_INVITACION = 10 * 60;
+
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const nuevoToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+const huella = async t => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+
+const html = (cuerpo, status = 200, extra = {}) => new Response(cuerpo, {
+    status,
+    headers: {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
+        'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
+        ...extra
+    }
+});
+
+async function autorizado(request, env) {
+    const t = (request.headers.get('Cookie') ?? '').match(/(?:^|;\s*)adg_panel=([0-9a-f]{64})(?:;|$)/)?.[1];
+    return !!t && !!(await env.KV.get('telefono:' + await huella(t), 'json'));
 }
 
-function iguales(a, b) {
-    let d = a.length ^ b.length;
-    for (let i = 0; i < Math.min(a.length, b.length); i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
-    return d === 0;
-}
-
-async function panel(request, env, ctx, codigo, ip) {
-    const html = (cuerpo, status = 200, extra = {}) => new Response(cuerpo, {
-        status,
-        headers: {
-            'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
-            'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff',
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
-            ...extra
-        }
+async function autorizarTelefono(env) {
+    const t = nuevoToken();
+    await env.KV.put('telefono:' + await huella(t), JSON.stringify({ alta: Date.now() }));
+    return html(paginaAviso('Listo, este teléfono quedó autorizado', 'Desde ahora los links de las consultas se abren directo. Ya podés cerrar esta página.'), 200, {
+        'Set-Cookie': `adg_panel=${t}; Path=/; Max-Age=${365 * DIA}; HttpOnly; Secure; SameSite=Lax`
     });
-    if (!env.PANEL_CLAVE || env.PANEL_CLAVE.length < 8) {
-        return html(paginaAviso('Falta configurar el acceso', 'Cargá el secreto PANEL_CLAVE (8 caracteres o más) en Cloudflare.'), 503);
-    }
-    const valida = await firma(env.PANEL_CLAVE);
+}
 
-    if (request.method === 'POST') {
-        if (!(await env.LIMITE_ESTRICTO.limit({ key: 'clave:' + ip })).success) return html(paginaClave('Demasiados intentos. Esperá un minuto.'), 429);
-        const escrita = String((await request.formData()).get('clave') ?? '');
-        if (!iguales(await firma(escrita || ' '), valida)) return html(paginaClave('La clave no es correcta.'), 401);
-        return html('', 303, {
-            Location: '/c/' + codigo,
-            'Set-Cookie': `adg_panel=${valida}; Path=/c/; Max-Age=${365 * DIA}; HttpOnly; Secure; SameSite=Lax`
-        });
+// Ver la página (GET) no autoriza nada: hace falta tocar el botón (POST)
+async function activar(request, env, invitacion) {
+    if (invitacion) {
+        const k = 'invitacion:' + await huella(invitacion);
+        if (!(await env.KV.get(k, 'json'))) return html(paginaAviso('Este link ya no sirve', 'Los links para autorizar duran 10 minutos y se usan una sola vez. Generá otro desde un teléfono autorizado.'), 410);
+        if (request.method === 'GET') return html(paginaActivar());
+        await env.KV.delete(k);
+        return autorizarTelefono(env);
     }
+    if (await env.KV.get('panel:activado', 'json')) {
+        return html(paginaAviso('Acceso interno', 'Para autorizar otro teléfono, abrí una consulta en uno ya autorizado y tocá "Autorizar otro teléfono".'), 403);
+    }
+    if (request.method === 'GET') return html(paginaActivar());
+    await env.KV.put('panel:activado', JSON.stringify({ fecha: Date.now() }));
+    return autorizarTelefono(env);
+}
 
-    const cookie = (request.headers.get('Cookie') ?? '').match(/(?:^|;\s*)adg_panel=([0-9a-f]{64})/)?.[1] ?? '';
-    // Sin la clave no se dice nada del auto, ni si el código existe
-    if (!iguales(cookie, valida)) return html(paginaClave(), 401);
+async function invitar(request, env, origen) {
+    if (!(await autorizado(request, env))) return html(paginaAviso('Acceso interno', 'Esta página es solo para ADG Autos.'), 401);
+    const t = nuevoToken();
+    await env.KV.put('invitacion:' + await huella(t), JSON.stringify({ fecha: Date.now() }), { expirationTtl: VENCE_INVITACION });
+    return html(paginaInvitacion(`${origen}/activar/${t}`));
+}
+
+async function panel(request, env, ctx, codigo) {
+    // Sin autorización no se dice nada del auto, ni si el código existe
+    if (!(await autorizado(request, env))) return html(paginaAviso('Acceso interno', 'Esta página es solo para ADG Autos.'), 401);
 
     const c = await env.KV.get('consulta:' + codigo, 'json');
     if (!c) return html(paginaAviso('No encuentro esta consulta', 'Puede tardar unos segundos en aparecer: probá actualizar. Los datos del auto están en el WhatsApp del cliente.'), 404);
@@ -236,7 +257,7 @@ async function panel(request, env, ctx, codigo, ip) {
 async function estado(env, ctx) {
     try {
         const m = lista(await inet(env, 'marcas'));
-        return { ok: true, marcas: m.length, panel: (env.PANEL_CLAVE ?? '').length >= 8 };
+        return { ok: true, marcas: m.length, panel: !!(await env.KV.get('panel:activado', 'json')) };
     } catch (e) {
         return { ok: false, motivo: e.codigo ?? 'sin_conexion', estado: e.estado, detalle: e.detalle };
     }
@@ -266,10 +287,17 @@ export default {
 
         const ip = request.headers.get('CF-Connecting-IP') ?? 'sin-ip';
 
-        const privada = pathname.match(/^\/c\/([^/]+)$/);
-        if (privada && CODIGO.test(privada[1]) && ['GET', 'POST'].includes(request.method)) {
+        const privada = pathname.match(/^\/c\/([^/]+)$/)?.[1];
+        if (privada && CODIGO.test(privada) && request.method === 'GET') {
             if (!(await env.LIMITE.limit({ key: ip })).success) return responder({ error: 'demasiadas_consultas' }, 429);
-            return panel(request, env, ctx, privada[1], ip);
+            return panel(request, env, ctx, privada);
+        }
+        const alta = pathname.match(/^\/activar(?:\/([0-9a-f]{64}))?$/);
+        if ((alta && ['GET', 'POST'].includes(request.method)) || (pathname === '/invitar' && request.method === 'POST')) {
+            if (!(await env.LIMITE_ESTRICTO.limit({ key: 'alta:' + ip })).success) return responder({ error: 'demasiadas_consultas' }, 429);
+            // Los botones solo valen apretados desde estas mismas páginas
+            if (request.method === 'POST' && origen !== new URL(request.url).origin) return responder({ error: 'origen' }, 403);
+            return alta ? activar(request, env, alta[1]) : invitar(request, env, new URL(request.url).origin);
         }
         if (pathname === '/consulta' && request.method === 'POST') {
             if (!permitido) return responder({ error: 'origen' }, 403);

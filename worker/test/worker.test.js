@@ -9,22 +9,21 @@ const AUTO = {
     marcaId: '46', modeloId: '39', versionId: 460865
 };
 const mandar = (s, cambios = {}, origen = WEB) => s.pedir('/consulta', origen, 'POST', JSON.stringify({ ...AUTO, ...cambios }));
-async function entrar(s, clave = 'clave-del-panel') {
-    const r = await s.pedir('/c/ABCDEFGH23', null, 'POST', new URLSearchParams({ clave }));
-    return { r, cookie: r.headers.get('Set-Cookie')?.split(';')[0] };
-}
+const PANEL = 'https://w.prueba';
+const galleta = r => r.headers.get('Set-Cookie')?.split(';')[0];
+async function entrar(s) { const r = await s.pedir('/activar', PANEL, 'POST'); return { r, cookie: galleta(r) }; }
 const PRECIO = /30[.,]?300|34[.,]?100/;
 
-test('la consulta se cotiza y solo se ve con la clave', async () => {
+test('la consulta se cotiza y solo se ve en un teléfono autorizado', async () => {
     const s = simular();
     const r = await mandar(s);
     assert.deepEqual(r.cuerpo, { ok: true });
-    const sinClave = await s.pedir('/c/ABCDEFGH23', null);
-    assert.equal(sinClave.status, 401);
-    assert.doesNotMatch(sinClave.texto, PRECIO);
-    assert.doesNotMatch(sinClave.texto, /AMAROK/);
+    const sinPermiso = await s.pedir('/c/ABCDEFGH23', null);
+    assert.equal(sinPermiso.status, 401);
+    assert.doesNotMatch(sinPermiso.texto, PRECIO);
+    assert.doesNotMatch(sinPermiso.texto, /AMAROK/);
     const { r: ingreso, cookie } = await entrar(s);
-    assert.equal(ingreso.status, 303);
+    assert.equal(ingreso.status, 200);
     const p = await s.pedir('/c/ABCDEFGH23', null, 'GET', undefined, cookie);
     assert.equal(p.status, 200);
     assert.match(p.texto, /\$\s34\.100\.000/);
@@ -37,17 +36,29 @@ test('ninguna ruta pública devuelve precios', async () => {
     }
     assert.doesNotMatch((await mandar(s)).texto, PRECIO);
 });
-test('clave del panel incorrecta o cookie inventada: no entra', async () => {
+test('solo el primer teléfono se activa solo; abrir la página no activa', async () => {
     const s = simular(); await mandar(s);
-    const { r, cookie } = await entrar(s, 'otra');
-    assert.equal(r.status, 401); assert.equal(cookie, undefined);
+    assert.equal(galleta(await s.pedir('/activar', null)), undefined);
+    assert.ok((await entrar(s)).cookie);
+    const segundo = await entrar(s);
+    assert.equal(segundo.r.status, 403); assert.equal(segundo.cookie, undefined);
     assert.equal((await s.pedir('/c/ABCDEFGH23', null, 'GET', undefined, 'adg_panel=' + 'a'.repeat(64))).status, 401);
-    assert.equal((await entrar(s, '')).r.status, 401);
 });
-test('sin PANEL_CLAVE el panel queda cerrado', async () => {
-    const s = simular({ panel: '' }); await mandar(s);
-    const p = await s.pedir('/c/ABCDEFGH23', null);
-    assert.equal(p.status, 503); assert.doesNotMatch(p.texto, PRECIO);
+test('otra web no puede activar ni invitar', async () => {
+    const s = simular();
+    assert.equal((await s.pedir('/activar', 'https://otra.com', 'POST')).status, 403);
+    const { cookie } = await entrar(s);
+    assert.equal((await s.pedir('/invitar', 'https://otra.com', 'POST', undefined, cookie)).status, 403);
+});
+test('autorizar otro teléfono: link de un solo uso, solo desde uno autorizado', async () => {
+    const s = simular(); await mandar(s);
+    assert.equal((await s.pedir('/invitar', PANEL, 'POST')).status, 401);
+    const { cookie } = await entrar(s);
+    const ruta = (await s.pedir('/invitar', PANEL, 'POST', undefined, cookie)).texto.match(/\/activar\/[0-9a-f]{64}/)[0];
+    assert.equal((await s.pedir(ruta, null)).status, 200);
+    const otro = galleta(await s.pedir(ruta, PANEL, 'POST'));
+    assert.match((await s.pedir('/c/ABCDEFGH23', null, 'GET', undefined, otro)).texto, /34\.100\.000/);
+    assert.equal((await s.pedir(ruta, PANEL, 'POST')).status, 410);
 });
 test('si no sabe la versión, ADG ve todas las del año', async () => {
     const s = simular(); await mandar(s, { versionId: null, version: '' });

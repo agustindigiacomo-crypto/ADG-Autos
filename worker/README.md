@@ -1,8 +1,8 @@
 # Cotización InfoAuto de los usados que ofrecen los clientes
 
 Cuando un cliente completa la tasación en adgautos.com.ar, este servicio cotiza su auto en InfoAuto
-con la cuenta de ADG en Inet (CreditCar). En el WhatsApp llega un link privado: lo abre ADG con su
-clave y ve el valor. El cliente nunca recibe un precio, ni en la página ni en el mensaje.
+con la cuenta de ADG en Inet (CreditCar). En el WhatsApp llega un link privado: se abre
+solo en los teléfonos autorizados y muestra el valor. El cliente nunca recibe un precio, ni en la página ni en el mensaje.
 
 Solo puede leer el cotizador de Inet.
 
@@ -15,11 +15,14 @@ Solo puede leer el cotizador de Inet.
 2. En `adg-infoauto` → **Settings → Variables and Secrets → Add**, tipo **Secret**:
    - `INET_USUARIO`: el usuario de Inet
    - `INET_CLAVE`: la clave de Inet
-   - `PANEL_CLAVE`: una clave nueva, inventada para esto (8 caracteres o más). Es la que pide el link.
-3. Abrir `https://adg-infoauto.<subdominio>.workers.dev/estado`. Tiene que decir `"ok":true` y `"panel":true`.
+3. Abrir `https://adg-infoauto.<subdominio>.workers.dev/estado`. Tiene que decir `"ok":true`.
+   Enseguida, abrir `/activar` en el teléfono de ADG y tocar el botón. El primero que lo hace queda
+   como dueño y la activación se cierra (`"panel":true`).
 4. Poner esa dirección (sin `/estado` ni barra final) en `CONFIG.infoautoAPI`, en `script.js`.
 
-La clave del panel se pide una vez por teléfono y dura un año. Cambiar `PANEL_CLAVE` cierra todos los accesos.
+Para sumar otro teléfono: abrir cualquier consulta en uno autorizado → **Autorizar otro teléfono**.
+Si se pierde un teléfono: en Cloudflare, KV `adg-infoauto`, borrar las claves `telefono:…` y
+`panel:activado`, y activar de nuevo.
 
 ## Si deja de andar
 

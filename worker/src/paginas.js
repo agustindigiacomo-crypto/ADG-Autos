@@ -21,18 +21,20 @@ p{margin-top:6px;color:#555}
 ul{list-style:none;padding:0;margin-top:14px}
 li{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid #eee;font-size:.92rem}
 li b{white-space:nowrap;font-variant-numeric:tabular-nums}
-label{display:block;font-size:.9rem;margin-bottom:6px}
-input{width:100%;padding:12px;font-size:16px;border:1px solid #bbb;border-radius:6px}
-button{width:100%;margin-top:12px;padding:14px;font-size:1rem;font-weight:700;color:#fff;background:#0a0a0a;border:0;border-radius:6px}
-input:focus-visible,button:focus-visible{outline:3px solid #7a9cff;outline-offset:2px}
-.error{color:#b00020}
+button{width:100%;padding:14px;font-size:1rem;font-weight:700;color:#fff;background:#0a0a0a;border:0;border-radius:6px}
+button:focus-visible{outline:3px solid #7a9cff;outline-offset:2px}
+button.suave{margin-top:28px;background:none;color:#333;border:1px solid #bbb;font-weight:500}
+.caja button{margin:0}
+.link{margin:0;color:#111;overflow-wrap:anywhere;user-select:all}
 </style></head><body><header>ADG Autos</header><main>${cuerpo}</main></body></html>`;
 
-export const paginaClave = error => marco('ADG Autos', `
-<h1>Acceso interno</h1><p>Esta página es solo para ADG Autos.</p>
-<form method="post" class="caja"><label for="clave">Clave</label>
-<input id="clave" name="clave" type="password" autocomplete="current-password" required autofocus>
-${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}<button>Entrar</button></form>`);
+export const paginaActivar = () => marco('ADG Autos', `
+<h1>Autorizar este teléfono</h1><p>Va a poder ver las cotizaciones de los usados que llegan por la web, sin escribir ninguna clave.</p>
+<form method="post" class="caja"><button>Autorizar este teléfono</button></form>`);
+
+export const paginaInvitacion = link => marco('ADG Autos', `
+<h1>Autorizar otro teléfono</h1><p>Abrí este link en el otro teléfono. Dura 10 minutos y sirve una sola vez.</p>
+<div class="caja"><p class="link">${esc(link)}</p></div>`);
 
 export const paginaAviso = (titulo, texto) => marco('ADG Autos', `<h1>${esc(titulo)}</h1><p>${esc(texto)}</p>`);
 
@@ -64,5 +66,6 @@ export function paginaCotizacion(c, cot, motivo) {
     }
     if (c.cca?.length) valores += cajaValores('Guía CCA', c.cca, 'Valor de respaldo, sin ajustar por km ni estado.');
     return marco(auto, `<h1>${esc(auto)}</h1>${c.version ? `<p>${esc(c.version)}</p>` : ''}<p>${esc(datos)}</p><p>${esc(estado)}</p>
-${valores}<p class="rotulo" style="margin-top:16px">Consulta ${esc(c.codigo)} · recibida el ${fecha(c.fecha)}</p>`);
+${valores}<p class="rotulo" style="margin-top:16px">Consulta ${esc(c.codigo)} · recibida el ${fecha(c.fecha)}</p>
+<form method="post" action="/invitar"><button class="suave">Autorizar otro teléfono</button></form>`);
 }

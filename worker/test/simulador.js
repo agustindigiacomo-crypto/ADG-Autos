@@ -11,7 +11,7 @@ const DATOS = {
     'precio/460865/2020': 34100000
 };
 
-export function simular({ clave = 'buena', limite = true, panel = 'clave-del-panel' } = {}) {
+export function simular({ clave = 'buena', limite = true } = {}) {
     const kv = new Map();
     let sesion = 0;
     const s = {
@@ -19,7 +19,7 @@ export function simular({ clave = 'buena', limite = true, panel = 'clave-del-pan
         vencerSesion() { sesion++; },
         env: {
             INET_API: 'https://inet.prueba/api', ORIGENES: 'https://adgautos.com.ar,https://www.adgautos.com.ar',
-            CAMPO_USUARIO: 'username', CAMPO_CLAVE: 'password', INET_USUARIO: 'agustin', INET_CLAVE: clave, PANEL_CLAVE: panel,
+            CAMPO_USUARIO: 'username', CAMPO_CLAVE: 'password', INET_USUARIO: 'agustin', INET_CLAVE: clave,
             KV: {
                 get: async k => kv.has(k) ? JSON.parse(kv.get(k)) : null,
                 put: async (k, v) => { kv.set(k, v); }, delete: async k => { kv.delete(k); }
