@@ -229,6 +229,18 @@ function normalizarUrlFoto(url) {
     return `https://lh3.googleusercontent.com/d/${id}=w2000`;
 }
 
+// "19.600.000", "19600000" o "19600000,5" → número (mismo criterio que scripts/generar_autos.py)
+function numeroPlanilla(v) {
+    v = (v || '').toString().replace(/[^\d.,-]/g, '');
+    if (/\..*,/.test(v)) v = v.replace(/\./g, ''); // 1.500.000,50
+    if (/^\d{1,3}([.,]\d{3})+$/.test(v)) return parseInt(v.replace(/[.,]/g, ''), 10);
+    return parseFloat(v.replace(',', '.')) || 0;
+}
+
+// Un usado en pesos por debajo de esto es un error de carga (ej: "18.500" por 18.500.000):
+// se muestra "Consultar" en vez de un precio equivocado
+const PRECIO_MINIMO_ARS = 1000000;
+
 function parsearCSV(texto) {
     const lineas = [];
     let lineaActual = [];
@@ -313,7 +325,7 @@ function parsearCSV(texto) {
         // Probar variantes en ARS primero
         for (const alias of aliasARS) {
             if (obj[alias] !== undefined && obj[alias] !== '') {
-                precio = parseFloat(obj[alias]) || 0;
+                precio = numeroPlanilla(obj[alias]);
                 moneda = 'ARS';
                 break;
             }
@@ -322,7 +334,7 @@ function parsearCSV(texto) {
         if (precio === 0) {
             for (const alias of aliasUSD) {
                 if (obj[alias] !== undefined && obj[alias] !== '') {
-                    precio = parseFloat(obj[alias]) || 0;
+                    precio = numeroPlanilla(obj[alias]);
                     moneda = 'USD';
                     break;
                 }
@@ -330,8 +342,12 @@ function parsearCSV(texto) {
         }
         // Fallback: columna "precio" genérica (asume ARS)
         if (precio === 0 && obj.precio !== undefined && obj.precio !== '') {
-            precio = parseFloat(obj.precio) || 0;
+            precio = numeroPlanilla(obj.precio);
             moneda = 'ARS';
+        }
+        if (moneda === 'ARS' && precio > 0 && precio < PRECIO_MINIMO_ARS) {
+            console.warn(`Revisar precio en la planilla: auto ${obj.id} (${obj.marca} ${obj.modelo})`);
+            precio = 0;
         }
 
         resultado.push({
@@ -340,7 +356,7 @@ function parsearCSV(texto) {
             modelo: obj.modelo || '',
             version: obj.version || '',
             año: parseInt(obj['año']) || 0,
-            km: parseInt(obj.km) || 0,
+            km: Math.round(numeroPlanilla(obj.km)),
             combustible: obj.combustible || '',
             transmision: obj.transmision || '',
             color: obj.color || '',
@@ -426,7 +442,7 @@ function mostrarError() {
    ============================================ */
 function fotoPrincipal(auto) {
     if (auto.fotos && auto.fotos.length > 0) return auto.fotos[0];
-    return 'https://via.placeholder.com/800x600/f5f5f5/8a8a8a?text=Sin+foto';
+    return '/img/og-home.jpg';
 }
 
 function formatearPrecio(precio, tipo, moneda) {
@@ -457,7 +473,7 @@ function renderCard(auto) {
                 <span class="car-badge ${esNuevo ? 'new' : ''}">${esNuevo ? '0km' : 'Usado'}</span>
                 ${auto.destacado ? '<span class="car-badge destacado"><i class="fas fa-star"></i></span>' : ''}
                 <img src="${fotoPrincipal(auto)}" alt="${auto.marca} ${auto.modelo}" loading="lazy"
-                     onerror="this.src='https://via.placeholder.com/800x600/f5f5f5/8a8a8a?text=Sin+foto'">
+                     onerror="this.onerror=null;this.src='/img/og-home.jpg'">
             </div>
             <div class="car-info">
                 <h3 class="car-title"><a href="${urlAuto(auto)}" onclick="event.preventDefault()">${auto.marca} ${auto.modelo}</a></h3>
@@ -675,7 +691,7 @@ function abrirModal(id) {
     });
 
     const esNuevo = auto.tipo === '0km';
-    const fotos = auto.fotos.length > 0 ? auto.fotos : ['https://via.placeholder.com/800x600/f5f5f5/8a8a8a?text=Sin+foto'];
+    const fotos = auto.fotos.length > 0 ? auto.fotos : ['/img/og-home.jpg'];
 
     const precioValor = auto.precio || auto.precio_usd || 0;
     const monedaSimbolo = (auto.moneda === 'USD') ? 'USD' : '$';
@@ -691,7 +707,7 @@ function abrirModal(id) {
             <div class="modal-gallery">
                 <div class="modal-main-image">
                     <img id="modalMainImg" src="${fotos[0]}" alt="${auto.marca} ${auto.modelo}"
-                         onerror="this.src='https://via.placeholder.com/800x600/f5f5f5/8a8a8a?text=Sin+foto'">
+                         onerror="this.onerror=null;this.src='/img/og-home.jpg'">
                 </div>
                 ${fotos.length > 1 ? `
                     <button class="modal-gallery-arrow prev" onclick="cambiarImagenModal(-1)"><i class="fas fa-chevron-left"></i></button>
@@ -699,7 +715,7 @@ function abrirModal(id) {
                     <div class="modal-thumbs">
                         ${fotos.map((f, i) => `
                             <div class="modal-thumb ${i === 0 ? 'active' : ''}" onclick="setImagenModal(${i})">
-                                <img src="${f}" alt="Foto ${i + 1}" onerror="this.src='https://via.placeholder.com/80x60/f5f5f5/8a8a8a?text=-'">
+                                <img src="${f}" alt="Foto ${i + 1}" onerror="this.onerror=null;this.src='/img/og-home.jpg'">
                             </div>
                         `).join('')}
                     </div>
@@ -708,8 +724,8 @@ function abrirModal(id) {
             <div class="modal-info">
                 <div class="modal-badges">
                     <span class="modal-badge ${esNuevo ? 'new' : ''}">${esNuevo ? '0km' : 'Usado'}</span>
-                    <span class="modal-badge"><i class="fas fa-clipboard-check"></i> Peritada</span>
-                    <span class="modal-badge"><i class="fas fa-microchip"></i> Escaneada</span>
+                    ${esNuevo ? '' : `<span class="modal-badge"><i class="fas fa-clipboard-check"></i> Peritada</span>
+                    <span class="modal-badge"><i class="fas fa-microchip"></i> Escaneada</span>`}
                 </div>
                 <h2 class="modal-title">${auto.marca} ${auto.modelo}</h2>
                 <p class="modal-subtitle">${auto.version}</p>
@@ -745,6 +761,9 @@ function abrirModal(id) {
                     <a href="${linkConsultarWA(auto)}" target="_blank" class="btn btn-dark">
                         <i class="fab fa-whatsapp"></i> Consultar por WhatsApp
                     </a>
+                    <button class="btn btn-dark" onclick="entregarUsado('${auto.id}')">
+                        <i class="fas fa-exchange-alt"></i> Tengo un usado para entregar
+                    </button>
                     <button class="btn btn-dark" onclick="usarSimulador(${precioValor}, '${auto.moneda || 'USD'}')">
                         <i class="fas fa-calculator"></i> Simular crédito
                     </button>
@@ -1237,11 +1256,9 @@ function enviarContacto(e) {
 
     trackEvent('formulario_contacto', { auto_interes: auto });
 
-    const texto = `Hola! Soy ${nombre}.%0A` +
-                  `Teléfono: ${telefono}%0A` +
-                  `Auto de interés: ${auto}%0A%0A${mensaje}`;
+    const texto = `Hola! Soy ${nombre}.\nTeléfono: ${telefono}\nAuto de interés: ${auto}\n\n${mensaje}`;
 
-    window.open(`https://wa.me/${CONFIG.whatsapp}?text=${texto}`, '_blank');
+    window.open(`https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(texto)}`, '_blank');
 }
 
 /* ============================================
@@ -1524,6 +1541,37 @@ function capitalizar(s) {
     return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
+/* ---------- Auto de ADG que le interesa (permuta) ---------- */
+const TAS_OTRO_0KM = '__0km';
+
+function tasNombreAuto(a) {
+    return `${a.marca} ${a.modelo} ${a.version} ${a.tipo === '0km' ? '0km' : a.año}`.replace(/\s+/g, ' ').trim();
+}
+
+function tasLlenarInteres() {
+    const sel = tasEl('interes');
+    if (!sel || autos === DATOS_DEMO) return;
+    const grupo = (titulo, lista, extra = '') => {
+        const g = document.createElement('optgroup');
+        g.label = titulo;
+        lista.map(a => [a.id, tasNombreAuto(a)]).sort((x, y) => x[1].localeCompare(y[1], 'es'))
+            .forEach(([valor, texto]) => g.append(new Option(texto, valor)));
+        if (extra) g.append(new Option(extra, TAS_OTRO_0KM));
+        sel.append(g);
+    };
+    grupo('Usados', autos.filter(a => a.tipo !== '0km'));
+    grupo('0km', autos.filter(a => a.tipo === '0km'), 'Otro 0km');
+}
+
+// Desde la ficha de un auto: lleva al formulario con ese auto ya elegido
+function entregarUsado(id) {
+    const auto = autos.find(a => a.id === id);
+    if (auto) tasEl('interes').value = id;
+    trackEvent('entregar_usado', { auto_id: id });
+    if (document.getElementById('carModal').classList.contains('active')) cerrarModal();
+    setTimeout(() => document.getElementById('tasacion').scrollIntoView({ behavior: 'smooth' }), 300);
+}
+
 function enviarTasacion(e) {
     e.preventDefault();
     const v = id => (document.getElementById(id).value || '').trim();
@@ -1548,8 +1596,27 @@ function enviarTasacion(e) {
         comentarios: v('tas-comentarios')
     };
 
+    const interesId = v('tas-interes');
+    const interes = autos.find(a => a.id === interesId);
+    if (interes) {
+        const precio = interes.tipo !== '0km' && interes.precio
+            ? ` · ${interes.moneda === 'USD' ? 'USD' : '$'}\u00a0${interes.precio.toLocaleString('es-AR')}` : '';
+        datos.interes = tasNombreAuto(interes) + precio;
+    } else if (interesId === TAS_OTRO_0KM) {
+        datos.interes = 'Un 0km a definir';
+    }
+
     const L = [];
-    L.push('Hola! Quiero tasar mi auto:');
+    if (interes) {
+        L.push(`Hola! Me interesa el *${tasNombreAuto(interes)}* y entrego mi usado.`);
+        L.push(urlAuto(interes));
+        L.push('');
+        L.push('Mi usado:');
+    } else if (datos.interes) {
+        L.push('Hola! Me interesa un *0km* y entrego mi usado:');
+    } else {
+        L.push('Hola! Quiero tasar mi auto:');
+    }
     L.push('');
     L.push(`*${datos.marca} ${datos.modelo} ${datos.anio}*`.replace(/\s+/g, ' '));
     if (datos.version) L.push(datos.version);
@@ -1579,7 +1646,8 @@ function enviarTasacion(e) {
         marca: datos.marca,
         modelo: datos.modelo,
         anio: datos.anio,
-        fuente: tasFuente ? tasFuente.nombre : 'ninguna'
+        fuente: tasFuente ? tasFuente.nombre : 'ninguna',
+        ...(interes ? { auto_id: interes.id } : {})
     });
 
     // Se abre en el mismo clic (sin esperas) para que el navegador no lo bloquee como ventana emergente
@@ -1746,6 +1814,8 @@ async function init() {
         if (promosData.length > 1) iniciarRotacionPromos();
     });
 
+    tasLlenarInteres();
+
     // Si viene un ?auto=XXX en la URL, abrir ese modal directo
     const params = new URLSearchParams(window.location.search);
     const autoId = params.get('auto');
@@ -1760,6 +1830,15 @@ async function init() {
             mostrarAviso('Esa unidad ya no está disponible. Te mostramos el stock actual.');
             setTimeout(scrollToCatalogo, 600);
         }
+    }
+
+    // Viene desde la página de un auto con "Tengo un usado para entregar": /?entrego=ID#tasacion
+    const entrego = params.get('entrego');
+    if (entrego) {
+        entregarUsado(entrego);
+        const url = new URL(window.location);
+        url.searchParams.delete('entrego');
+        window.history.replaceState({}, '', url);
     }
 
     // Viene desde la página de un auto con "Simular crédito": /?simular=PRECIO#simulador

@@ -164,6 +164,9 @@ def url_foto(foto, ancho):
     return foto["valor"]
 
 
+PRECIO_MINIMO_ARS = 1_000_000  # igual que en script.js
+
+
 def parsear_stock(texto):
     texto = texto.lstrip("﻿")
     filas = list(csv.reader(io.StringIO(texto)))
@@ -182,9 +185,11 @@ def parsear_stock(texto):
         v = re.sub(r"[^\d.,-]", "", v or "")
         if not v:
             return 0
-        # "19.600.000" o "19600000" o "19600000.5"
-        if v.count(".") > 1 or (v.count(".") == 1 and len(v.split(".")[1]) == 3 and "," not in v):
+        if re.search(r"\..*,", v):  # 1.500.000,50
             v = v.replace(".", "")
+        # "19.600.000", "19,600,000", "98.700" o "98,700": separadores de miles
+        if re.fullmatch(r"\d{1,3}([.,]\d{3})+", v):
+            v = re.sub(r"[.,]", "", v)
         v = v.replace(",", ".")
         try:
             return float(v)
@@ -217,6 +222,11 @@ def parsear_stock(texto):
                     break
         if not precio and o.get("precio"):
             precio, moneda = numero(o["precio"]), "ARS"
+
+        # Un usado en pesos tan barato es un error de carga ("18.500" por 18.500.000): mejor "Consultar"
+        if moneda == "ARS" and 0 < precio < PRECIO_MINIMO_ARS:
+            log(f"  ! Revisar precio en la planilla: auto {o['id']} {o.get('marca', '')} {o.get('modelo', '')} ({o.get('precio_arg') or precio})")
+            precio = 0
 
         fotos = [normalizar_foto(o.get(f"foto_{i}")) for i in range(1, 10)]
         try:
@@ -707,6 +717,7 @@ def pagina_auto(a, slug, autos, slugs, og_img, cfg):
                 {precio_bloque}
                 <div class="ap-cta">
                     <a class="btn btn-wa" href="{esc(wa)}" target="_blank" rel="noopener" data-origen="pagina_auto"><i class="fab fa-whatsapp"></i> Consultar por WhatsApp</a>
+                    <a class="btn btn-dark" href="/?entrego={esc(urllib.request.quote(a['id']))}#tasacion"><i class="fas fa-exchange-alt"></i> Tengo un usado para entregar</a>
                     <div class="ap-cta-row">
                         {simular}
                         <button class="btn btn-light" id="btnCompartir" type="button" data-id="{esc(a['id'])}" data-titulo="{esc(largo)} - ADG Autos" data-texto="Mirá este {esc(largo)} en ADG Autos"><i class="fas fa-share-alt"></i> Compartir</button>

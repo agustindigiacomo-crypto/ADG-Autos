@@ -1038,7 +1038,7 @@ section { padding: 90px 0; }
 .modal-equipment-item i { color: var(--color-black); font-size: 0.8rem; }
 
 .modal-actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.modal-actions .btn { flex: 1; min-width: 180px; justify-content: center; }
+.modal-actions .btn { flex: 1 1 calc(50% - 6px); min-width: 180px; justify-content: center; text-align: center; }
 
 /* WHATSAPP FLOTANTE */
 .whatsapp-float {
