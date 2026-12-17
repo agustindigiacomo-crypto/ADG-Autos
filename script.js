@@ -33,7 +33,7 @@ const CONFIG = {
     // Servicio que cotiza en InfoAuto el usado del cliente (carpeta worker/, corre en Cloudflare).
     // La cotización es solo para ADG: acá nunca llega un precio.
     // Vacío = la consulta de tasación sale sin link de cotización.
-    infoautoAPI: '',
+    infoautoAPI: 'https://adg-infoauto.agustin-digiacomo.workers.dev',
 
     // Si la planilla falla, usar datos demo
     usarDemoSiFalla: true,
@@ -1586,7 +1586,16 @@ function enviarTasacion(e) {
     window.open(`https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(L.join('\n'))}`, '_blank');
 }
 
-initTasacion();
+// Las listas se piden recién cuando el visitante se acerca al formulario: la mayoría
+// entra a ver autos, y así no se gasta cupo del servicio en cada visita.
+(function () {
+    const seccion = document.getElementById('tasacion');
+    if (!seccion || !('IntersectionObserver' in window)) { initTasacion(); return; }
+    const obs = new IntersectionObserver(e => {
+        if (e.some(x => x.isIntersecting)) { obs.disconnect(); initTasacion(); }
+    }, { rootMargin: '800px 0px' });
+    obs.observe(seccion);
+})();
 
 /* ============================================
    NAVBAR + MOBILE MENU
